@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FlowTrack - Project & Task Management</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * { font-family: 'Inter', sans-serif; }
+        body { background: #f4f7fc; }
+        .loading-spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #4f46e5;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+<div id="root"></div>
+
+<script>
+    // API Configuration
+    const API_URL = '';
+    let authToken = localStorage.getItem('authToken');
+    let currentUser = null;
+    
+    // State
+    let currentView = 'dashboard';
+    let projects = [];
+    let tasks = [];
+    let users = [];
+    
+    // Helper Functions
+    function showError(message) {
+        const errorDiv = document.getElementById('error-message');
+        if (errorDiv) {
+            errorDiv.textContent = message;
+            errorDiv.classList.remove('hidden');
+            setTimeout(() => {
+                errorDiv.classList.add('hidden');
+            }, 3000);
+        } else {
+            alert(message);
+        }
+    }
+    
+    function showSuccess(message) {
+        const successDiv = document.getElementById('success-message');
+        if (successDiv) {
+            successDiv.textContent = message;
+            successDiv.classList.remove('hidden');
+            setTimeout(() => {
+                successDiv.classList.add('hidden');
+            }, 3000);
+        }
+    }
+    
+    // API Calls
+    async function apiCall(endpoint, options = {}) {
+        try {
+            const headers = {
+                'Content-Type': 'application/json',
+                ...options.headers
+            };
+            
+            if (authToken) {
+                headers['Authorization'] = `Bearer ${authToken}`;
+            }
+            
+            const response = await fetch(`${API_URL}/api${endpoint}`, {
+                ...options,
+                headers
+            });
+            
+            const data = await response.json();
+            
+            if (!response.ok) {
+                throw new Error(data.error || 'Something went wrong');
+            }
+            
+            return data;
+        } catch (error) {
+            throw error;
+        }
+    }
+    
+    // Auth Functions
+    async function handleLogin(event) {
+        event.preventDefault();
+        const email = document.getElementById('loginEmail').value;
+        const password = document.getElementById('loginPassword').value;
+        
+        try {
+            const data = await apiCall('/auth/login', {
+                method: 'POST',
+                body: JSON.stringify({ email, password })
+            });
+            
+            authToken = data.token;
+            localStorage.setItem('authToken', authToken);
+            currentUser = data.user;
+            
+            await loadData();
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    async function handleSignup(event) {
+        event.preventDefault();
+        const name = document.getElementById('signupName').value;
+        const email = document.getElementById('signupEmail').value;
+        const password = document.getElementById('signupPassword').value;
+        const role = document.getElementById('signupRole').value;
+        
+        try {
+            const data = await apiCall('/auth/signup', {
+                method: 'POST',
+                body: JSON.stringify({ name, email, password, role })
+            });
+            
+            authToken = data.token;
+            localStorage.setItem('authToken', authToken);
+            currentUser = data.user;
+            
+            await loadData();
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    function logout() {
+        authToken = null;
+        localStorage.removeItem('authToken');
+        currentUser = null;
+        renderAuthScreen();
+    }
+    
+    // Load Data
+    async function loadData() {
+        if (!authToken) return;
+        
+        try {
+            const [projectsData, tasksData] = await Promise.all([
+                apiCall('/projects'),
+                apiCall('/tasks')
+            ]);
+            
+            projects = projectsData;
+            tasks = tasksData;
+            
+            if (currentUser?.role === 'Admin') {
+                const usersData = await apiCall('/users');
+                users = usersData;
+            }
+        } catch (error) {
+            console.error('Error loading data:', error);
+        }
+    }
+    
+    // Project CRUD
+    async function createProject(name, description) {
+        try {
+            await apiCall('/projects', {
+                method: 'POST',
+                body: JSON.stringify({ name, description })
+            });
+            await loadData();
+            showSuccess('Project created successfully');
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    async function deleteProject(id) {
+        if (!confirm('Delete this project and all its tasks?')) return;
+        try {
+            await apiCall(`/projects/${id}`, { method: 'DELETE' });
+            await loadData();
+            showSuccess('Project deleted');
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    async function addTeamMember(projectId, userId) {
+        if (!userId) return;
+        try {
+            await apiCall(`/projects/${projectId}/members`, {
+                method: 'POST',
+                body: JSON.stringify({ userId })
+            });
+            await loadData();
+            showSuccess('Member added');
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    // Task CRUD
+    async function createTask(title, projectId) {
+        try {
+            await apiCall('/tasks', {
+                method: 'POST',
+                body: JSON.stringify({ title, projectId, status: 'Todo' })
+            });
+            await loadData();
+            showSuccess('Task created');
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    async function updateTaskStatus(taskId, status) {
+        try {
+            await apiCall(`/tasks/${taskId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ status })
+            });
+            await loadData();
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    async function deleteTask(id) {
+        if (!confirm('Delete this task?')) return;
+        try {
+            await apiCall(`/tasks/${id}`, { method: 'DELETE' });
+            await loadData();
+            showSuccess('Task deleted');
+            renderApp();
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+    
+    // Dashboard Stats
+    function getStats() {
+        const total = tasks.length;
+        const todo = tasks.filter(t => t.status === 'Todo').length;
+        const inProgress = tasks.filter(t => t.status === 'In Progress').length;
+        const done = tasks.filter(t => t.status === 'Done').length;
+        const overdue = tasks.filter(t => t.status !== 'Done' && t.due_date && new Date(t.due_date) < new Date()).length;
+        return { total, todo, inProgress, done, overdue };
+    }
+    
+    // Render Functions
+    function renderAuthScreen() {
+        const html = `
+            <div class="min-h-screen bg-gradient-to-br from-indigo-50 to-blue-100 flex items-center justify-center p-4">
+                <div class="max-w-md w-full bg-white rounded-2xl shadow-xl overflow-hidden">
+                    <div class="bg-indigo-600 p-6 text-white text-center">
+                        <i class="fas fa-tasks text-4xl mb-2"></i>
+                        <h1 class="text-2xl font-bold">FlowTrack</h1>
+                        <p class="text-indigo-100">Smart Project & Task Management</p>
+                    </div>
+                    <div class="p-6">
+                        <div class="flex gap-2 mb-6 border-b">
+                            <button id="loginTabBtn" class="py-2 px-4 font-medium text-indigo-600 border-b-2 border-indigo-600">Login</button>
+                            <button id="signupTabBtn" class="py-2 px-4 font-medium text-gray-500">Sign Up</button>
+                        </div>
+                        <div id="error-message" class="hidden mb-4 bg-red-100 border-l-4 border-red-500 text-red-700 p-3 rounded"></div>
+                        <div id="loginForm">
+                            <form id="loginFormElement">
+                                <div class="mb-4">
+                                    <label class="block text-gray-700 mb-1">Email</label>
+                                    <input type="email" id="loginEmail" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-indigo-300" required/>
+                                </div>
+                                <div class="mb-5">
+                                    <label class="block text-gray-700 mb-1">Password</label>
+                                    <input type="password" id="loginPassword" class="w-full border rounded-lg px-3 py-2" required/>
+                                </div>
+                                <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-lg transition">Sign In</button>
+                            </form>
+                            <div class="mt-4 text-sm text-gray-500 text-center">
+                                Demo: admin@flowtrack.com / admin123 | member@flowtrack.com / member123
+                            </div>
+                        </div>
+                        <div id="signupForm" class="hidden">
+                            <form id="signupFormElement">
+                                <div class="mb-3">
+                                    <label class="block text-gray-700">Full Name</label>
+                                    <input type="text" id="signupName" class="w-full border rounded-lg px-3 py-2" required/>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="block text-gray-700">Email</label>
+                                    <input type="email" id="signupEmail" class="w-full border rounded-lg px-3 py-2" required/>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="block text-gray-700">Password</label>
+                                    <input type="password" id="signupPassword" class="w-full border rounded-lg px-3 py-2" required/>
+                                </div>
+                                <div class="mb-4">
+                                    <label class="block text-gray-700">Role</label>
+                                    <select id="signupRole" class="w-full border rounded-lg px-3 py-2">
+                                        <option value="Member">Member</option>
+                                        <option value="Admin">Admin</option>
+                                    </select>
+                                </div>
+                                <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-lg">Create Account</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+        
+        document.getElementById('root').innerHTML = html;
+        
+        // Attach event listeners
+        document.getElementById('loginFormElement').addEventListener('submit', handleLogin);
+        document.getElementById('signupFormElement').addEventListener('submit', handleSignup);
+        
+        document.getElementById('loginTabBtn').addEventListener('click', () => {
+            document.getElementById('loginForm').classList.remove('hidden');
+            document.getElementById('signupForm').classList.add('hidden');
+            document.getElementById('loginTabBtn').classList.add('text-indigo-600', 'border-b-2', 'border-indigo-600');
+            document.getElementById('loginTabBtn').classList.remove('text-gray-500');
+            document.getElementById('signupTabBtn').classList.remove('text-indigo-600', 'border-b-2', 'border-indigo-600');
+            document.getElementById('signupTabBtn').classList.add('text-gray-500');
+        });
+        
+        document.getElementById('signupTabBtn').addEventListener('click', () => {
+            document.getElementById('signupForm').classList.remove('hidden');
+            document.getElementById('loginForm').classList.add('hidden');
+            document.getElementById('signupTabBtn').classList.add('text-indigo-600', 'border-b-2', 'border-indigo-600');
+            document.getElementById('signupTabBtn').classList.remove('text-gray-500');
+            document.getElementById('loginTabBtn').classList.remove('text-indigo-600', 'border-b-2', 'border-indigo-600');
+            document.getElementById('loginTabBtn').classList.add('text-gray-500');
+        });
+    }
+    
+    function renderApp() {
+        const stats = getStats();
+        const overdueTasks = tasks.filter(t => t.status !== 'Done' && t.due_date && new Date(t.due_date) < new Date());
+        
+        const html = `
+            <div class="min-h-screen bg-gray-50">
+                <!-- Navbar -->
+                <div class="bg-white shadow-md sticky top-0 z-10">
+                    <div class="container mx-auto px-4 py-3 flex flex-wrap justify-between items-center">
+                        <div class="flex items-center space-x-2">
+                            <i class="fas fa-chalkboard-user text-indigo-600 text-2xl"></i>
+                            <span class="font-bold text-xl text-gray-800">FlowTrack</span>
+                            <span class="text-xs bg-gray-100 px-2 py-0.5 rounded-full">${currentUser?.role}</span>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <span class="text-gray-600 hidden sm:inline"><i class="far fa-user-circle"></i> ${currentUser?.name}</span>
+                            <button id="logoutBtn" class="bg-red-50 text-red-600 px-3 py-1 rounded-lg text-sm font-medium hover:bg-red-100">
+                                <i class="fas fa-sign-out-alt"></i> Logout
+                            </button>
+                        </div>
+                    </div>
+                    <div class="border-b flex flex-wrap gap-1 px-4 pb-1">
+                        <button id="dashboardBtn" class="px-4 py-2 rounded-t-lg font-medium ${currentView === 'dashboard' ? 'bg-indigo-50 text-indigo-700 border-b-2 border-indigo-600' : 'text-gray-600'}">
+                            <i class="fas fa-tachometer-alt mr-1"></i>Dashboard
+                        </button>
+                        <button id="projectsBtn" class="px-4 py-2 rounded-t-lg font-medium ${currentView === 'projects' ? 'bg-indigo-50 text-indigo-700 border-b-2 border-indigo-600' : 'text-gray-600'}">
+                            <i class="fas fa-layer-group mr-1"></i>Projects
+                        </button>
+                        <button id="tasksBtn" class="px-4 py-2 rounded-t-lg font-medium ${currentView === 'tasks' ? 'bg-indigo-50 text-indigo-700 border-b-2 border-indigo-600' : 'text-gray-600'}">
+                            <i class="fas fa-tasks mr-1"></i>All Tasks
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Main Content -->
+                <main class="container mx-auto px-4 py-6">
+                    <div id="success-message" class="hidden fixed top-20 right-4 z-50 bg-green-500 text-white px-5 py-2 rounded-lg shadow-lg"></div>
+                    <div id="error-message" class="hidden fixed top-20 right-4 z-50 bg-red-500 text-white px-5 py-2 rounded-lg shadow-lg"></div>
+                    
+                    ${currentView === 'dashboard' ? `
+                        <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
+                            <div class="bg-white p-4 rounded-xl shadow-sm">
+                                <div class="text-2xl font-bold text-blue-600">${stats.total}</div>
+                                <div class="text-gray-500">Total Tasks</div>
+                            </div>
+                            <div class="bg-white p-4 rounded-xl shadow-sm">
+                                <div class="text-2xl font-bold text-yellow-600">${stats.todo}</div>
+                                <div>To Do</div>
+                            </div>
+                            <div class="bg-white p-4 rounded-xl shadow-sm">
+                                <div class="text-2xl font-bold text-purple-600">${stats.inProgress}</div>
+                                <div>In Progress</div>
+                            </div>
+                            <div class="bg-white p-4 rounded-xl shadow-sm">
+                                <div class="text-2xl font-bold text-green-600">${stats.done}</div>
+                                <div>Completed</div>
+                            </div>
+                            <div class="bg-white p-4 rounded-xl shadow-sm">
+                                <div class="text-2xl font-bold text-red-600">${stats.overdue}</div>
+                                <div>Overdue</div>
+                            </div>
+                        </div>
+                        <div class="bg-white rounded-xl shadow-sm p-5 mb-6">
+                            <h2 class="font-bold text-lg mb-3"><i class="fas fa-exclamation-triangle text-red-500"></i> Overdue Tasks</h2>
+                            ${overdueTasks.length === 0 ? '<p class="text-gray-400">🎉 No overdue tasks!</p>' : overdueTasks.map(t => `<div class="border-l-4 border-red-400 bg-red-50 p-3 mb-2 rounded"><b>${t.title}</b> - due ${t.due_date || 'No date'}</div>`).join('')}
+                        </div>
+                        <div class="bg-white rounded-xl p-5">
+                            <h3 class="font-semibold mb-2">Your Role Access</h3>
+                            <p class="text-sm text-gray-600">${currentUser?.role === 'Admin' ? '✅ Full control: create/delete projects, manage all tasks, assign members' : '👤 Member: view assigned tasks, update status & collaborate'}</p>
+                        </div>
+                    ` : ''}
+                    
+                    ${currentView === 'projects' ? `
+                        <div class="flex justify-between items-center mb-5">
+                            <h1 class="text-2xl font-bold">Projects</h1>
+                            <button id="newProjectBtn" class="bg-indigo-600 text-white px-4 py-2 rounded-lg"><i class="fas fa-plus"></i> New Project</button>
+                        </div>
+                        <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+                            ${projects.map(proj => `
+                                <div class="bg-white rounded-xl shadow-sm p-5 border hover:shadow-md transition">
+                                    <div class="flex justify-between items-start">
+                                        <h3 class="font-bold text-lg">${proj.name}</h3>
+                                        ${(currentUser?.role === 'Admin' || proj.created_by === currentUser?.id) ? `
+                                            <button onclick="deleteProject(${proj.id})" class="text-red-500"><i class="fas fa-trash"></i></button>
+                                        ` : ''}
+                                    </div>
+                                    <p class="text-gray-500 text-sm mt-1">${proj.description || 'No description'}</p>
+                                    <div class="mt-3 text-sm">
+                                        <i class="fas fa-users text-gray-400"></i> Team: ${proj.members?.map(m => m.name).join(', ') || 'No members'}
+                                    </div>
+                                    ${(currentUser?.role === 'Admin' || proj.created_by === currentUser?.id) ? `
+                                        <div class="mt-3">
+                                            <select id="memberSelect_${proj.id}" class="text-xs border rounded p-1 w-full">
+                                                <option value="">+ Add Member</option>
+                                                ${users.filter(u => !proj.members?.some(m => m.id === u.id)).map(u => `<option value="${u.id}">${u.name}</option>`).join('')}
+                                            </select>
+                                        </div>
+                                    ` : ''}
+                                    <button onclick="showCreateTaskModal(${proj.id})" class="mt-3 text-indigo-500 text-sm font-medium">+ Add Task</button>
+                                </div>
+                            `).join('')}
+                        </div>
+                    ` : ''}
+                    
+                    ${currentView === 'tasks' ? `
+                        <div class="bg-white rounded-xl p-5 shadow-sm">
+                            <h2 class="text-xl font-bold mb-4">All Tasks</h2>
+                            <div class="overflow-x-auto">
+                                <table class="min-w-full">
+                                    <thead class="bg-gray-50">
+                                        <tr>
+                                            <th class="px-4 py-2 text-left">Title</th>
+                                            <th class="px-4 py-2 text-left">Project</th>
+                                            <th class="px-4 py-2 text-left">Status</th>
+                                            <th class="px-4 py-2 text-left">Due Date</th>
+                                            <th class="px-4 py-2 text-left">Assigned To</th>
+                                            <th class="px-4 py-2">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${tasks.map(task => `
+                                            <tr class="border-b">
+                                                <td class="px-4 py-2">${task.title}</td>
+                                                <td class="px-4 py-2">${task.project_name || '-'}</td>
+                                                <td class="px-4 py-2">
+                                                    <select onchange="updateTaskStatus(${task.id}, this.value)" class="border rounded px-2 py-1 text-sm">
+                                                        <option ${task.status === 'Todo' ? 'selected' : ''}>Todo</option>
+                                                        <option ${task.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
+                                                        <option ${task.status === 'Done' ? 'selected' : ''}>Done</option>
+                                                    </select>
+                                                </td>
+                                                <td class="px-4 py-2">${task.due_date || '-'}</td>
+                                                <td class="px-4 py-2">${task.assigned_name || 'Unassigned'}</td>
+                                                <td class="px-4 py-2 text-center">
+                                                    <button onclick="deleteTask(${task.id})" class="text-red-500"><i class="fas fa-trash"></i></button>
+                                                </td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    ` : ''}
+                </main>
+            </div>
+        `;
+        
+        document.getElementById('root').innerHTML = html;
+        
+        // Make functions global for onclick
+        window.deleteProject = deleteProject;
+        window.deleteTask = deleteTask;
+        window.updateTaskStatus = updateTaskStatus;
+        window.addTeamMember = addTeamMember;
+        window.showCreateTaskModal = (projectId) => {
+            const title = prompt('Task title:');
+            if (title) createTask(title, projectId);
+        };
+        
+        // Attach event listeners
+        document.getElementById('logoutBtn')?.addEventListener('click', logout);
+        document.getElementById('dashboardBtn')?.addEventListener('click', () => {
+            currentView = 'dashboard';
+            renderApp();
+        });
+        document.getElementById('projectsBtn')?.addEventListener('click', () => {
+            currentView = 'projects';
+            renderApp();
+        });
+        document.getElementById('tasksBtn')?.addEventListener('click', () => {
+            currentView = 'tasks';
+            renderApp();
+        });
+        document.getElementById('newProjectBtn')?.addEventListener('click', () => {
+            const name = prompt('Project name:');
+            if (name) createProject(name, prompt('Description:', ''));
+        });
+        
+        // Attach member select events
+        projects.forEach(proj => {
+            const select = document.getElementById(`memberSelect_${proj.id}`);
+            if (select) {
+                select.addEventListener('change', (e) => {
+                    if (e.target.value) {
+                        addTeamMember(proj.id, parseInt(e.target.value));
+                        e.target.value = '';
+                    }
+                });
+            }
+        });
+    }
+    
+    // Initialize
+    async function init() {
+        if (authToken) {
+            try {
+                // Try to get user info from token or restore session
+                await loadData();
+                if (projects !== undefined) {
+                    renderApp();
+                    return;
+                }
+            } catch (error) {
+                authToken = null;
+                localStorage.removeItem('authToken');
+            }
+        }
+        renderAuthScreen();
+    }
+    
+    // Start the app
+    init();
+</script>
+</body>
+</html>
